@@ -1,18 +1,19 @@
-# Signal-Slot — Lightweight C++ Event System
+# signal-slot-cpp
 
-A header-only, thread-safe Signal-Slot library built from scratch in modern C++17.  
-Inspired by Qt's signal-slot mechanism and the Observer design pattern.
+A header-only, thread-safe Signal-Slot event system in modern C++17.  
+Inspired by Qt's signal-slot mechanism and the Observer design pattern.  
+Built as a reusable library for event-driven architectures in engineering simulation software.
 
 ---
 
 ## Features
 
-- Header-only — just drop `Signal.h` into your project
-- Variadic templates — signals can carry any number of arguments of any type
-- Thread-safe — built with `recursive_mutex` and `lock_guard`
-- Disconnect by ID — each connection returns a unique ID for later removal
-- Safe disconnect from within a slot — no deadlocks, no crashes
-- Iterator-safe emission — uses an internal copy to avoid invalidation bugs
+- **Header-only** — drop `Signal.h` into any project, no build system needed
+- **Variadic templates** — signals carry any number of arguments of any type
+- **Thread-safe** — `recursive_mutex` + `lock_guard` throughout
+- **Disconnect by ID** — each connection returns a unique ID for clean removal
+- **Safe self-disconnect** — a slot can disconnect itself during emission (no deadlock)
+- **Iterator-safe** — internal snapshot prevents invalidation bugs during emit
 
 ---
 
@@ -22,110 +23,109 @@ Inspired by Qt's signal-slot mechanism and the Observer design pattern.
 #include "Signal.h"
 using namespace evt;
 
-Signal<int> onValueChanged;
+Signal<double> onFieldStrength;
 
-// Connect a slot
-int id = onValueChanged.connect([](int val) {
-    std::cout << "Value is now: " << val << "\n";
+int id = onFieldStrength.connect([](double v) {
+    std::cout << "Field: " << v << " V/m\n";
 });
 
-// Emit a signal
-onValueChanged.emit(42);   // → "Value is now: 42"
+onFieldStrength.emit(42.5);   // → "Field: 42.5 V/m"
+onFieldStrength.disconnect(id);
+onFieldStrength.emit(10.0);   // → nothing
+```
 
-// Disconnect by ID
-onValueChanged.disconnect(id);
-onValueChanged.emit(10);   // → nothing (slot removed)
+---
+
+## Real-World Examples
+
+### EMF Sensor Monitor
+
+```cpp
+Signal<double> onFieldStrength;
+Signal<double> onThresholdAlert;
+
+// log every reading
+onFieldStrength.connect([](double v) {
+    std::cout << "[LOG] " << v << " V/m\n";
+});
+
+// compute power density
+onFieldStrength.connect([](double v) {
+    double S = (v * v) / 377.0;  // S = E² / η₀
+    std::cout << "[POWER] " << S << " W/m²\n";
+});
+
+// alert on ICNIRP limit (61 V/m)
+onThresholdAlert.connect([](double v) {
+    std::cout << "[ALERT] Limit exceeded: " << v << " V/m\n";
+});
+```
+
+### FEM Solver Pipeline
+
+```cpp
+Signal<int, double> onIterationDone;   // iteration, residual
+Signal<std::string> onStatusChanged;   // "meshing", "solving", "converged"
+Signal<double>      onConverged;       // final residual
+
+onStatusChanged.connect([](std::string s) {
+    std::cout << "[STATUS] " << s << "\n";
+});
+
+onIterationDone.connect([](int i, double r) {
+    std::cout << "[ITER " << i << "] residual = " << r << "\n";
+});
+```
+
+### Thread-safe Parallel Sensor Reads
+
+```cpp
+Signal<int, double> onSensorRead;  // sensor_id, value
+
+onSensorRead.connect([](int id, double val) {
+    std::cout << "[SENSOR " << id << "] " << val << " V/m\n";
+});
+
+std::thread t1([&]() { onSensorRead.emit(1, 12.3); });
+std::thread t2([&]() { onSensorRead.emit(2, 55.8); });
+t1.join(); t2.join();
 ```
 
 ---
 
 ## API
 
-### `int connect(std::function<void(Args...)> slot)`
-Registers a slot and returns its unique ID.
-
-### `void disconnect(int id)`
-Removes the slot associated with the given ID.
-
-### `void emit(Args... args)`
-Calls all connected slots with the provided arguments.
-
----
-
-## Advanced Usage
-
-### Multiple argument types
-```cpp
-Signal<std::string, int> onUserUpdate;
-
-onUserUpdate.connect([](std::string name, int age) {
-    std::cout << name << " is " << age << " years old\n";
-});
-
-onUserUpdate.emit("Ahlem", 25);
-```
-
-### Disconnect from within a slot
-```cpp
-Signal<int> battery;
-int id = -1;
-
-id = battery.connect([&](int val) {
-    std::cout << "Received: " << val << "\n";
-    battery.disconnect(id);  // safe — no deadlock
-});
-
-battery.emit(50);  // → "Received: 50"
-battery.emit(30);  // → nothing (slot already removed)
-```
-
-### Thread-safe usage
-```cpp
-Signal<int> onTick;
-
-onTick.connect([](int t) { std::cout << "Thread A: " << t << "\n"; });
-onTick.connect([](int t) { std::cout << "Thread B: " << t << "\n"; });
-
-std::thread t1([&]() { onTick.emit(1); });
-std::thread t2([&]() { onTick.emit(2); });
-t1.join();
-t2.join();
-```
+| Method | Description |
+|---|---|
+| `int connect(slot)` | Register a slot, returns its unique ID |
+| `void disconnect(int id)` | Remove slot by ID |
+| `void emit(Args... args)` | Call all connected slots with given arguments |
 
 ---
 
 ## How It Works
 
-| Concept | Implementation |
+| Problem | Solution |
 |---|---|
-| Observer pattern | `Signal` = subject, slots = observers |
-| Type-safe callbacks | `std::function<void(Args...)>` with variadic templates |
-| Unique slot IDs | `std::map<int, function>` with auto-incrementing counter |
-| Thread safety | `std::recursive_mutex` + `std::lock_guard` |
-| Safe iteration | Snapshot copy of slots before emission |
-| Deadlock prevention | `recursive_mutex` allows re-entry from within a slot |
+| Type-safe callbacks with any signature | `std::function` + variadic templates |
+| Remove specific slots cleanly | `std::map<int, function>` with auto ID |
+| Thread safety across concurrent emits | `std::recursive_mutex` + `lock_guard` |
+| Deadlock when slot calls disconnect | `recursive_mutex` allows re-entry |
+| Crash from map modification during loop | Snapshot copy before iteration |
 
 ---
 
 ## Concepts Covered
 
-- Modern C++17
-- Variadic templates (`typename... Args`)
-- Type erasure (`std::function`)
-- Observer / Signal-Slot design pattern
-- STL: `std::map`, structured bindings (`auto& [id, slot]`)
-- Multithreading: `std::thread`, `std::recursive_mutex`, `std::lock_guard`
-- RAII (automatic lock release via `lock_guard`)
-- Iterator invalidation prevention
+`C++17` · `variadic templates` · `std::function` · `type erasure` · `Observer pattern`  
+`std::map` · `structured bindings` · `std::thread` · `recursive_mutex` · `RAII` · `lock_guard`
 
 ---
 
 ## Build
 
-No dependencies. C++17 or later required.
-
 ```bash
-g++ -std=c++17 main.cpp -o main
+g++ -std=c++17 examples/main.cpp -o main
 ./main
 ```
 
@@ -136,9 +136,9 @@ g++ -std=c++17 main.cpp -o main
 ```
 signal-slot-cpp/
 ├── include/
-│   └── Signal.h       # header-only library
+│   └── Signal.h
 ├── examples/
-│   └── main.cpp       # usage examples
+│   └── main.cpp
 └── README.md
 ```
 
